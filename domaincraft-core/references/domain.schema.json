@@ -1,5 +1,47 @@
 {
   "$defs": {
+    "ActionDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "emits": {
+          "description": "Domain event names recorded/published when the action succeeds",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "input": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Input DTO fields, same definition strings as entity fields. Relation inputs are not supported — declare a scalar FK id field instead.",
+          "type": "object"
+        },
+        "method": {
+          "description": "HTTP method (default: POST)",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "type": "string"
+        },
+        "output": {
+          "description": "Response body: omitted = the entity, \"void\" = no body",
+          "type": "string"
+        },
+        "roles": {
+          "description": "Roles that may invoke the action (default: the entity update plan)",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "title": "ActionDefinition",
+      "type": "object"
+    },
     "AuthConfig": {
       "additionalProperties": false,
       "properties": {
@@ -9,6 +51,17 @@
         "entity": {
           "description": "Entity with email+password fields (auto-detected if omitted)",
           "type": "string"
+        },
+        "providers": {
+          "description": "External OAuth providers offered alongside jwt login (requires type: jwt)",
+          "items": {
+            "enum": [
+              "google",
+              "github"
+            ],
+            "type": "string"
+          },
+          "type": "array"
         },
         "roles": {
           "items": {
@@ -41,12 +94,24 @@
           "description": "Generate /me endpoint (default: true)",
           "type": "boolean"
         },
+        "refresh": {
+          "description": "Generate refresh-token sessions: login also returns a refresh token, POST /refresh rotates it, POST /logout revokes it (opt-in, default: false)",
+          "type": "boolean"
+        },
         "register": {
           "description": "Generate register endpoint (default: true)",
           "type": "boolean"
         },
+        "reset": {
+          "description": "Generate forgot/reset password endpoints (opt-in, default: false)",
+          "type": "boolean"
+        },
         "setup": {
           "description": "Generate /setup endpoint that bootstraps the first Admin (default: true)",
+          "type": "boolean"
+        },
+        "verify": {
+          "description": "Generate email verification endpoints (opt-in, default: false; requires a boolean emailConfirmed field on the auth entity)",
           "type": "boolean"
         }
       },
@@ -111,17 +176,53 @@
         "port": {
           "description": "Exposed application port (default: 8080)",
           "maximum": 65535,
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
+        },
+        "target": {
+          "description": "Deploy preset a bridge emits (default: docker = docker-compose + Dockerfile)",
+          "enum": [
+            "docker",
+            "fly",
+            "railway",
+            "render"
+          ],
+          "type": "string"
         }
       },
       "title": "DeployConfig",
       "type": "object"
     },
+    "EmailConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "Default sender address",
+          "type": "string"
+        },
+        "provider": {
+          "description": "Outbound mail provider: log (default, in-memory) or smtp",
+          "enum": [
+            "log",
+            "smtp"
+          ],
+          "type": "string"
+        }
+      },
+      "title": "EmailConfig",
+      "type": "object"
+    },
     "EntityDefinition": {
       "additionalProperties": false,
-      "description": "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description).",
+      "description": "An entity. Valid keys: old_name, features, fields, indexes, permissions, seed, actions, scope. There is no `relations:` key — relations are declared as fields of type `relation(Target)` (see the fields description).",
       "properties": {
+        "actions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ActionDefinition"
+          },
+          "description": "Custom actions on one entity instance (POST /api/\u003centities\u003e/{id}/actions/\u003cname\u003e by default). Each value: method, roles, input (field definitions like entity fields), output (void or omitted = the entity).",
+          "type": "object"
+        },
         "features": {
           "items": {
             "enum": [
@@ -155,6 +256,9 @@
         },
         "permissions": {
           "$ref": "#/$defs/EntityPermissions"
+        },
+        "scope": {
+          "$ref": "#/$defs/ScopeDefinition"
         },
         "seed": {
           "items": {
@@ -199,6 +303,17 @@
         }
       },
       "title": "EntityPermissions",
+      "type": "object"
+    },
+    "EventsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "outbox": {
+          "description": "Persist domain events in the same transaction (transactional outbox with a generated relay); off = publish post-commit only",
+          "type": "boolean"
+        }
+      },
+      "title": "EventsConfig",
       "type": "object"
     },
     "IndexDefinition": {
@@ -284,6 +399,28 @@
       "title": "InfrastructureConfig",
       "type": "object"
     },
+    "JobDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Handler name (identifier); bridges derive the handler type name from it",
+          "type": "string"
+        },
+        "on_event": {
+          "description": "Domain event name this job handles (alternative to schedule)",
+          "type": "string"
+        },
+        "schedule": {
+          "description": "Five-field cron expression: minute hour day-of-month month day-of-week. Exactly one of schedule/on_event is required.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "JobDefinition",
+      "type": "object"
+    },
     "MultiTenancy": {
       "additionalProperties": false,
       "properties": {
@@ -310,12 +447,12 @@
       "properties": {
         "default_page_size": {
           "description": "Default page size (default: 20)",
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         },
         "max_page_size": {
           "description": "Hard cap on page size (default: 200)",
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -337,8 +474,21 @@
         "description": {
           "type": "string"
         },
+        "email": {
+          "$ref": "#/$defs/EmailConfig"
+        },
+        "events": {
+          "$ref": "#/$defs/EventsConfig"
+        },
         "infrastructure": {
           "$ref": "#/$defs/InfrastructureConfig"
+        },
+        "jobs": {
+          "description": "Recurring background jobs: each declares a handler name and a five-field cron schedule.",
+          "items": {
+            "$ref": "#/$defs/JobDefinition"
+          },
+          "type": "array"
         },
         "multi_tenancy": {
           "$ref": "#/$defs/MultiTenancy"
@@ -369,6 +519,21 @@
       "title": "Project",
       "type": "object"
     },
+    "ProjectActionDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "Route under api/ (e.g. webhooks/stripe)",
+          "type": "string"
+        },
+        "webhook": {
+          "description": "Anonymous raw-body receiver (required in v1)",
+          "type": "boolean"
+        }
+      },
+      "title": "ProjectActionDefinition",
+      "type": "object"
+    },
     "RateLimitConfig": {
       "additionalProperties": false,
       "properties": {
@@ -378,7 +543,7 @@
         },
         "permit_limit": {
           "description": "Max requests (default: 100)",
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         },
         "policy": {
@@ -391,11 +556,42 @@
         },
         "window_seconds": {
           "description": "Window duration in seconds (default: 60)",
-          "minimum": 1,
+          "minimum": 0,
           "type": "integer"
         }
       },
       "title": "RateLimitConfig",
+      "type": "object"
+    },
+    "ScopeDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "active_field": {
+          "description": "Optional status-like field on the via entity that must match active_value",
+          "type": "string"
+        },
+        "active_value": {
+          "description": "Required value of active_field (declare together with active_field)",
+          "type": "string"
+        },
+        "key": {
+          "description": "FK field on the via entity pointing at the tenant entity",
+          "type": "string"
+        },
+        "tenant": {
+          "description": "FK field on this entity pointing at the tenant entity (e.g. workspaceId)",
+          "type": "string"
+        },
+        "user": {
+          "description": "FK field on the via entity pointing at the auth entity",
+          "type": "string"
+        },
+        "via": {
+          "description": "Linking entity between user and tenant (e.g. Membership)",
+          "type": "string"
+        }
+      },
+      "title": "ScopeDefinition",
       "type": "object"
     },
     "VersioningConfig": {
@@ -418,6 +614,13 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "additionalProperties": false,
   "properties": {
+    "actions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectActionDefinition"
+      },
+      "description": "Project-level actions (v1: webhook receivers, anonymous POST under api/\u003cpath\u003e with the raw body as input).",
+      "type": "object"
+    },
     "api_style": {
       "enum": [
         "rest",
@@ -435,7 +638,8 @@
         "mysql",
         "sqlite",
         "mssql",
-        "mongodb"
+        "mongodb",
+        "appwrite"
       ],
       "type": "string"
     },

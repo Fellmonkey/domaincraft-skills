@@ -1,33 +1,25 @@
 # DomainCraft Skills
 
-Agent skills for working with **DomainCraft** — a domain-driven code generator. Describe your domain once in `domain.yaml`, get *production-ready* code, and focus on the business logic instead of boilerplate.
+Agent skills for working on DomainCraft projects — modeling `domain.yaml` and building on the code it generates.
 
-This repo ships two cooperating skills:
+This file is only an install guide and index. Instructions and rules live in each skill (`SKILL.md`).
 
-| Skill | Folder | What it covers |
-|-------|--------|----------------|
-| **DomainCraft Core** | `domaincraft-core/` | Modeling the domain in `domain.yaml` — entities, fields, relations, features, auth, permissions; the CLI workflow; the full JSON spec of what you can use. |
-| **DomainCraft C# Bridge** | `domaincraft-csharp/` | The *generated* ASP.NET Core REST API (EF Core + PostgreSQL + JWT): the architecture it produces, out-of-the-box features, how to run the stack (docker compose), and where your business logic goes. Builds on the Core skill — it never repeats the domain rules. |
+## Install
 
-## Overview
+- **Marketplace:** via [domaincraft-agent-plugins](https://github.com/Fellmonkey/domaincraft-agent-plugins) — follow that repo's setup instructions.
+- **Manual:** copy the `domaincraft-*` folders you need into your agent's skills directory.
 
-DomainCraft turns a declarative `domain.yaml` model into a working backend with clean architecture — CRUD endpoints, repositories, DTOs, database migrations, auth, and validation. It is a **bridge-based** system: each target language/framework is a pluggable template pack. The first bridge generates a C# ASP.NET Core REST API.
+**Load order:** `domaincraft-core` first, then the language/framework skill on top — `react/vue → ts → core`, `csharp/go/ts → core`.
 
-These skills are written for both humans and AI code assistants. Their job is to make clear:
+## Skills
 
-- What DomainCraft does for you (the pain it removes).
-- What you are responsible for (the model and the business logic on top of the generated CRUD).
-- **What not to touch** — the auto-generated files that get overwritten on every `generate`.
+| Skill | What it covers | Take it when |
+|-------|----------------|--------------|
+| [`domaincraft-core`](domaincraft-core/) | Domain modeling in `domain.yaml`, the CLI workflow, and the binding rules for generated vs custom code. | Any DomainCraft task: modeling, editing `domain.yaml`, or attaching logic to generated code in any layer. |
+| [`domaincraft-csharp`](domaincraft-csharp/) | The generated C# backend API: its architecture and where custom business logic goes. | Implementing or extending business logic in a generated C# API. |
+| [`domaincraft-go`](domaincraft-go/) | The generated Go backend API: its layout and where hand-written code goes. | Building, extending, or debugging a generated Go API. |
+| [`domaincraft-ts`](domaincraft-ts/) | The framework-agnostic TypeScript data layer and generated client. | Working with the generated TS client, or wiring a frontend to a DomainCraft API. |
+| [`domaincraft-react`](domaincraft-react/) | React glue over the TS client, plus recipes for building screens against it. | Building React screens, hooks, or forms on a DomainCraft API. |
+| [`domaincraft-vue`](domaincraft-vue/) | Vue glue over the TS client, plus recipes for building screens against it. | Building Vue screens, composables, or forms on a DomainCraft API. |
 
-So instead of re-reading hundreds of generated lines, an assistant immediately knows what it works with and how to work with it.
-
-## What pain it removes
-
-- Hand-writing CRUD endpoints, repositories, DTOs, migrations, and auth.
-- Keeping a model and its generators in sync.
-- Fearing renames and refactors — the tool migrates and renames files for you.
-- Reading/maintaining boilerplate that is regenerated constantly.
-
-## Golden rule
-
-**Do not write or edit generated code.** Your value is the model in `domain.yaml` and the business logic on top of the ready CRUD. DomainCraft owns all the boilerplate and migrations.
+Bridge IDs and availability are not listed here — see the bridge registry via `domaincraft bridges`.

@@ -1,86 +1,79 @@
 ---
 name: domaincraft-vue
-description: Use when building Vue screens against a DomainCraft-generated client (vue-rest bridge) — Vue Query composables, auth/login flows, forms wired to Zod + server field errors, permission-aware buttons, lists with filters/sort/include/pagination. Use when the user mentions useProducts/useOrders-style composables, useCan, optimistic updates, or building UI on a DomainCraft API. Always load the domaincraft-core skill alongside this one; see domaincraft-ts for the data-layer details underneath.
+description: Vue composables — use when building Vue screens on a DomainCraft-generated vue-rest client. Triggers: Vue Query composables and optimistic updates, auth flows (login/register/setup/me/logout), token refresh, OAuth sign-in and callback route, email verification, password reset, custom action mutations, file upload/download wiring, useCan permission gating, lists with filters/sort/include/pagination.
 license: Apache-2.0
 ---
 
-# DomainCraft — Vue Bridge (`vue-rest`: composables + auth + UI recipes)
+# DomainCraft — Vue (`vue-rest` extends `ts-client`; delta only)
 
-You are a Vue engineer building screens on top of code DomainCraft compiled from `domain.yaml` through the `vue-rest` bridge (which composes the certified `ts-core`/`ts-client` data layer via `extends`). The domain rules live in the **core skill**, data-layer mechanics in **`domaincraft-ts`** — load those first. This skill covers the generated Vue glue and the recipes for building screens against it — presentation is deliberately *not* generated, so this is where you (or your agent) work.
+Always load `domaincraft-ts` alongside this skill — the whole data-layer contract (types, query DSL, `can()`, client, actions, files) lives there canonically. This file adds only the Vue delta: generated composables, auth composables and screen recipes. Core workflow and enforced rules: `domaincraft-core` (one-line pointer).
 
-**The ENFORCED RULES block at the top of the core skill applies here too.**
+## Generated layout
 
-## Architecture that is generated
-
-Output root is `frontend/` (the adapter owns `output_dir`). On top of the `ts-client` modules in `src/generated/`:
+Output root `frontend/` (the adapter owns `output_dir`). On the six `ts-client` modules from `domaincraft-ts`:
 
 ```
 frontend/
-└── src/generated/
-    ├── types.ts / schemas.ts / query.ts / client.ts / api.ts / permissions.ts
-    │                         # the six ts-client modules — identical to react-rest output
-    ├── composables.ts        # per-entity Vue Query composables + query keys (+ applyFieldErrors)
-    └── auth.ts               # login/register/setup/me + useLogout/useCan (only if auth enabled)
+├─ src/generated/
+│  ├─ …six ts-client modules (types/schemas/query/client/api/permissions)
+│  ├─ composables.ts  # per-entity Vue Query composables + query keys (+ applyFieldErrors)
+│  └─ auth.ts         # auth functions + composables (only when auth enabled; each
+│                     #   function exists only if its endpoint is enabled)
+├─ src/index.ts       # barrel: everything importable from "./index"
+├─ package.json       # dependencies + typecheck script — read versions here
+├─ tsconfig.json
+└─ README.md
 ```
 
-The first six modules are byte-identical to what `react-rest` emits for the same model: the bridge is a thin framework adapter. Swapping React ↔ Vue rewrites only `composables.ts`/`auth.ts` and your screens — never the domain or the backend.
+The six data-layer modules match the `react-rest` output for the same model; only `composables.ts`/`auth.ts` and your screens are Vue-shaped. App code imports from the barrel (or `./generated/<module>`); keep your own Vite/router setup in your app package.
 
-## Non-negotiable rules
+## Setup (once)
 
-- **Never edit `src/generated/`** — it is regenerated on every `domaincraft generate`. Your app (Vite project, router, components) lives in a separate hand-written package that *imports* the generated library; the generated `package.json` is the library manifest and regenerates with it.
-- **Screens depend on composable return values, not on query keys.** Query keys (`xKeys`, `meKeys`) are TanStack-internal tuples; reaching into the cache by key couples screens to one framework's adapter. Use the returned refs/computed values and let mutations invalidate.
-- **The server is authoritative for authorization.** `useCan()` is a UI hint (button visibility); the backend enforces the same permission matrix from the same IR.
+```ts
+import { VueQueryPlugin } from "@tanstack/vue-query";
+import { configureApiBase } from "./index";
 
-## Composables
+configureApiBase("http://localhost:9000"); // backend origin (dev/prod); same-origin behind a proxy
 
-Names mirror `react-rest` exactly, per entity:
+const app = createApp(App);
+app.use(VueQueryPlugin); // Vue Query: install before mounting
+app.mount("#app");
+```
 
-- `use<Plural>(query?)` — list (`ListResult`), `use<Entity>(id)` — detail.
-- `useCreate<Entity>()` — not optimistic (server assigns PK), invalidates on success.
-- `useUpdate<Entity>(id)` / `usePatch<Entity>(id)` — optimistic with rollback on error; pass `{ optimistic: false }` to opt out. (Note: generated PATCH DTOs exclude enums by contract — status-like fields change via the full-update composable/function.)
-- `useDelete<Entity>()` — optimistic delete with rollback.
-- `useInfinite<Plural>(query?)` — keyset pagination for int/bigint PKs.
-- Custom actions (domain.yaml `actions:`): `use<Action><Entity>(id)` mutations that invalidate the entity cache on success.
-- `applyFieldErrors(errors, setError)` — wire server `ApiError.fieldErrors()` / client `zodFieldErrors()` into your form errors.
+## Composables per entity (`composables.ts`)
 
-Filters are typed end to end (`path:op:value`, spec/query.md): an invalid operator is a compile error, not a runtime 400.
+Names and semantics mirror `react-rest`; every composable takes its query/mutation `options` as the **second argument**:
 
-## Auth
+- `use<Plural>(query?, options?)` — list (`ListResult<XWith<I>>`); `use<Entity>(id, options?)` — detail, every `[many]` loaded.
+- `useCreate<Entity>(options?)` — not optimistic (server assigns PK), invalidates on success.
+- `useUpdate<Entity>(id, options?)` / `usePatch<Entity>(id, options?)` — optimistic with rollback; `{ optimistic: false }` opts out. Generated PATCH DTOs exclude enums by contract — status-like fields change via the full-update composable.
+- `useDelete<Entity>(options?)` — optimistic delete with rollback.
+- `useInfinite<Plural>(query?, options?)` — keyset pagination, emitted only for int/bigint-PK entities.
+- `use<Action><Entity>(id, options?)` — custom-action mutation (domain.yaml `actions:`). Actions invalidate **only their own entity key, never parents** embedding it via `include`; CRUD mutations invalidate parents too.
+- `applyFieldErrors(errors, setError)` — wire `ApiError.fieldErrors()` / `zodFieldErrors()` into your form errors.
 
-Mirror of the React skill: `login/register/setup/me` functions plus
-`useLogin/useRegister/useSetup/useMe/useLogout/useCan` composables, each
-emitted only when its endpoint is enabled in `domain.yaml`. Notable:
+Filters are typed end to end (`path:op:value`, spec/query.md): an invalid operator is a compile error, not a runtime 400. Query keys (`<entity>Keys`, `meKeys`) are exported for manual cache surgery; screens prefer composable return values and let mutations invalidate.
 
-- `useMe()` clears the stored token on 401 (stale-token self-healing).
-- `useCan()` reads the role from the `/me` query (`me.data.value`).
-- OAuth: `oauthStartUrl(provider)` / `beginOAuth(provider)` navigate to the
-  backend challenge; on return call `consumeOAuthTokenFromUrl()` once at
-  boot (it reads the JWT from the URL fragment, stores it, and strips it).
-- Verify/reset flows: `useVerifyEmail`, `useResendVerification`,
-  `useForgotPassword`, `useResetPassword` — tokens arrive by email; the
-  pages read them from the query string.
+## Auth (`auth.ts`) — generated per enabled endpoint
 
-## Forms and lists (recipes)
+| Surface | When | Notes |
+|---|---|---|
+| `login`/`useLogin`, `register`/`useRegister`, `setup`/`useSetup(options?)` | endpoint enabled | `useLogin` stores the JWT (and refresh token, below); `setup` is the one-shot first-admin bootstrap (409 once any account exists) |
+| `me`/`useMe(options?)` | `me` enabled | current profile; a 401 clears the access token |
+| `useLogout()` | auth enabled | drops the JWT and the whole query cache; with refresh enabled it drops the refresh token locally and revokes it server-side (fire-and-forget) |
+| `refreshNow()`/`useRefresh(options?)` | `refresh` enabled | exchanges the stored refresh token for a rotated pair and invalidates `/me`; semantics in `domaincraft-ts` |
+| `oauthStartUrl(provider)`/`beginOAuth(provider)`/`consumeOAuthTokenFromUrl()` | `auth.providers` declared | start at the backend challenge; consume the fragment token once at boot — implement the `/auth/callback` route that calls it |
+| `useVerifyEmail`/`useResendVerification`, `useForgotPassword`/`useResetPassword` (+ plain functions) | `verify`/`reset` enabled | token pages read the token from the query string |
+| `useCan()` | auth enabled | reads the role from `useMe()`; role field/me caveats and `can()` semantics live in `domaincraft-ts` |
 
-- **Forms:** validate with the generated Zod schemas (`XCreateSchema` etc.)
-  before submit; on `ApiError`, render `err.fieldErrors()` (canonical
-  `fieldErrors` first, legacy `errors` map as fallback) per field. Optimistic
-  lock conflicts surface as `err.isConcurrencyConflict()` (409) — offer a
-  refetch instead of overwriting.
-- **Lists:** `use<Plural>({ filter, sort, search })` props compile against
-  per-type operators; pagination envelope is `items/totalCount/page/pageSize`
-  (+ `nextCursor` in keyset mode). Keep URL state (page/sort/search) in the
-  router query so views are shareable.
-- **Permissions:** gate buttons with `useCan()("Entity", "create"|"update"|"delete")`
-  but never hide a control the server would reject without also handling the
-  resulting 403.
-- **Files:** there is no generated upload surface yet — do not invent one
-  against the JSON client; flag the gap instead.
+## Forms, lists, files
 
-## Swapping to/from React
+- **Forms:** validate with the generated Zod schemas (`XCreateSchema` etc.) before submit; on `ApiError`, render `err.fieldErrors()` per field. Optimistic-lock conflicts surface as `err.isConcurrencyConflict()` (409) — offer a refetch instead of overwriting.
+- **Lists:** `use<Plural>({ filter, sort, search, include })` compiles against per-type operators. The pagination envelope is `items/totalCount/page/pageSize`, plus `nextCursor` in keyset mode and optional `totalPages`/`hasNextPage`/`hasPreviousPage` in offset mode. Keep URL state (page/sort/search) in the router query so views are shareable.
+- **Permissions:** gate buttons with `useCan()("Entity", "create"|"update"|"delete")`.
+- **Files:** use `uploadFile`/`downloadFile` from `domaincraft-ts` (emitted when the model declares a `file` field); put the returned key into the field.
 
-The generated data layer is shared; only the framework glue differs
-(`composables.ts` ↔ `hooks.ts`, `auth.ts` hook shapes). Screen *logic*
-(data flow, form wiring, permission gating) ports by translating
-`const { data } = useX()` to `const { data } = useX()` over refs — the
-composable signatures deliberately match the React hooks.
+## Completion criteria
+
+- The generated `typecheck` script (`tsc --noEmit`, see `package.json`) passes.
+- No edits inside `src/generated/`; screens, forms and routes live in your own files.
